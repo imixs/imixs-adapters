@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.List;
@@ -29,7 +30,7 @@ import org.imixs.workflow.util.XMLParser;
 /**
  * The POIXSSFUtil is a helper class to insert columns and rows into a
  * XSSFWorkbook
- * 
+ *
  * @version 1.0
  * @author rsoika
  */
@@ -40,7 +41,7 @@ public class XSSFUtil {
 
     /**
      * Insert n rows in a XSSFSheet from a given cell reference.
-     * 
+     *
      * @param sheet
      * @param cellReference
      * @param numberOfRows
@@ -74,7 +75,7 @@ public class XSSFUtil {
      * by 0).
      * The end column defines the last column in the sheet to be shifted (which is
      * the last column in the sheet).
-     * 
+     *
      * @param sheet
      * @param startColumn - column before the new column should be inserted
      * @param endColumn   - last column in the sheet
@@ -88,7 +89,7 @@ public class XSSFUtil {
 
         logger.fine("start Column=" + startColumn);
 
-        // // Find the last column by checking all rows
+        // Find the last column by checking all rows
         int lastColumn = -1;
         for (Row row : sheet) {
             if (row.getLastCellNum() > lastColumn) {
@@ -97,9 +98,9 @@ public class XSSFUtil {
         }
 
         logger.fine("last  Column=" + lastColumn);
-        if (lastColumn > 1000) { // oder eine andere sinnvolle Grenze
+        if (lastColumn > 1000) { // or any other reasonable limit
             logger.warning("Excel Template could be corrupted! - Unexpected last lastColumn: " + lastColumn);
-            // Eventuell alternative Strategie anwenden oder Warnung ausgeben
+            // possibly apply an alternative strategy here
         }
 
         // Store original column widths before shifting
@@ -138,7 +139,7 @@ public class XSSFUtil {
 
     /**
      * Resolves column and row number into a excel reference.
-     * 
+     *
      * @param col
      * @param row
      * @return
@@ -187,8 +188,17 @@ public class XSSFUtil {
 
     /**
      * This method updates the XSSFWorkbook document. The method can be overwritten
-     * by subclasses to add additional logic
-     * 
+     * by subclasses to add additional logic.
+     * <p>
+     * Each find/replace definition either provides an 'itemname' or a 'replace'
+     * text:
+     * <ul>
+     * <li>itemname: the first value of the item is written with its native type
+     * (number, date, boolean or text)</li>
+     * <li>replace: the adapted text is always written as a string value. No
+     * type interpretation is applied.</li>
+     * </ul>
+     *
      * @param workbook
      * @param workitem
      * @param replaceDevList
@@ -207,12 +217,10 @@ public class XSSFUtil {
 
             if (entityData != null) {
                 String find = entityData.getItemValueString("find");
-                String replace = entityData.getItemValueString("replace");
-                replace = workflowService.adaptText(replace, workitem);
-                // optional itename
+                // optional itemname
                 String itemname = entityData.getItemValueString("itemname");
 
-                // replace with item value?
+                // replace with typed item value?
                 if (!itemname.isEmpty()) {
                     List<?> valueList = workitem.getItemValue(itemname);
                     if (valueList.size() > 0) {
@@ -220,6 +228,8 @@ public class XSSFUtil {
                         replaceXSSFSheetItemValue(workbook, sheet, find, valueList.get(0));
                     }
                 } else {
+                    String replace = entityData.getItemValueString("replace");
+                    replace = workflowService.adaptText(replace, workitem);
                     replaceXSSFSheetStringValue(workbook, sheet, find, replace);
                 }
 
@@ -228,8 +238,12 @@ public class XSSFUtil {
     }
 
     /**
-     * Helper method replaces a given cell of a XSSFSheet with a typed item value
-     * 
+     * Helper method replaces a given cell of a XSSFSheet with a typed item value.
+     * <p>
+     * Excel stores all numbers as double values. So every java.lang.Number
+     * (Integer, Long, Float, Double, BigDecimal,...) is converted into a double.
+     * Note that double values have a precision of about 15 significant digits.
+     *
      * @throws PluginException
      */
     public static void replaceXSSFSheetItemValue(XSSFWorkbook doc, XSSFSheet sheet, String find, Object itemValue)
@@ -240,10 +254,17 @@ public class XSSFUtil {
             logger.warning("Cell " + find + " not found.");
             return;
         }
-        if (itemValue instanceof Date) {
+        if (itemValue == null) {
+            cell.setBlank();
+        } else if (itemValue instanceof Date) {
             cell.setCellValue((Date) itemValue);
-        } else if (itemValue instanceof Double) {
-            cell.setCellValue((Double) itemValue);
+        } else if (itemValue instanceof Calendar) {
+            cell.setCellValue((Calendar) itemValue);
+        } else if (itemValue instanceof Number) {
+            // covers Integer, Long, Float, Double, BigDecimal, ...
+            cell.setCellValue(((Number) itemValue).doubleValue());
+        } else if (itemValue instanceof Boolean) {
+            cell.setCellValue((Boolean) itemValue);
         } else {
             // default to text
             cell.setCellValue(itemValue.toString());
@@ -251,8 +272,12 @@ public class XSSFUtil {
     }
 
     /**
-     * Helper method replaces a given cell of a XSSFSheet with a string value
-     * 
+     * Helper method replaces a given cell of a XSSFSheet with a string value.
+     * <p>
+     * The value is always written as text - no type interpretation is applied.
+     * To write typed values (numbers, dates) use the 'itemname' definition
+     * instead.
+     *
      * @throws PluginException
      */
     private static void replaceXSSFSheetStringValue(XSSFWorkbook doc, XSSFSheet sheet, String find, String replace)
@@ -263,19 +288,12 @@ public class XSSFUtil {
             logger.warning("Cell " + find + " not found.");
             return;
         }
-        try {
-            // we try to set first as float value if possible
-            float f = Float.parseFloat(replace);
-            cell.setCellValue(f);
-        } catch (NumberFormatException e) {
-            // set value as string
-            cell.setCellValue(replace);
-        }
+        cell.setCellValue(replace);
     }
 
     /**
      * Evaluates a given list of cells in a given XSWorkbook
-     * 
+     *
      * @param doc
      * @param sheet
      * @param cell
